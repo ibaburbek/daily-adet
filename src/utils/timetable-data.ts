@@ -1,4 +1,4 @@
-import { ScheduleItem } from '../types';
+import { ScheduleItem, TimetablePeriodSlot } from '../types';
 
 export interface TimetablePeriod {
   period: number;
@@ -7,28 +7,74 @@ export interface TimetablePeriod {
   label?: string;
 }
 
-export const SCHOOL_PERIODS: TimetablePeriod[] = [
-  { period: 0, timeRange: '08:00 – 08:45' },
-  { period: 1, timeRange: '08:55 – 09:40' },
-  { period: 2, timeRange: '09:50 – 10:35' },
-  { period: -1, timeRange: '10:35 – 10:55', isBreak: true, label: 'СӘСКЕЛІК ҮЗІЛІС (MORNING BREAK) 10:35 – 10:55' },
-  { period: 3, timeRange: '10:55 – 11:40' },
-  { period: 4, timeRange: '11:50 – 12:35' },
-  { period: -2, timeRange: '12:35 – 13:25', isBreak: true, label: 'ТҮСКІ ҮЗІЛІС (LUNCH BREAK) 12:35 – 13:25' },
-  { period: 5, timeRange: '13:25 – 14:10' },
-  { period: 6, timeRange: '14:20 – 15:05' },
-  { period: -3, timeRange: '15:05 – 15:20', isBreak: true, label: 'ҮЗІЛІС (AFTERNOON BREAK) 15:05 – 15:20' },
-  { period: 7, timeRange: '15:20 – 16:05' },
-  { period: 8, timeRange: '16:15 – 17:00' },
+export const DEFAULT_SCHOOL_SLOTS: TimetablePeriodSlot[] = [
+  { id: 'sch-p0', period: 0, startTime: '08:00', endTime: '08:45' },
+  { id: 'sch-p1', period: 1, startTime: '08:55', endTime: '09:40' },
+  { id: 'sch-p2', period: 2, startTime: '09:50', endTime: '10:35' },
+  {
+    id: 'sch-brk-1',
+    period: -1,
+    startTime: '10:35',
+    endTime: '10:55',
+    isBreak: true,
+    label: 'СӘСКЕЛІК ҮЗІЛІС (MORNING BREAK)',
+    visible: true,
+  },
+  { id: 'sch-p3', period: 3, startTime: '10:55', endTime: '11:40' },
+  { id: 'sch-p4', period: 4, startTime: '11:50', endTime: '12:35' },
+  {
+    id: 'sch-brk-2',
+    period: -2,
+    startTime: '12:35',
+    endTime: '13:25',
+    isBreak: true,
+    label: 'ТҮСКІ ҮЗІЛІС (LUNCH BREAK)',
+    visible: true,
+  },
+  { id: 'sch-p5', period: 5, startTime: '13:25', endTime: '14:10' },
+  { id: 'sch-p6', period: 6, startTime: '14:20', endTime: '15:05' },
+  {
+    id: 'sch-brk-3',
+    period: -3,
+    startTime: '15:05',
+    endTime: '15:20',
+    isBreak: true,
+    label: 'ҮЗІЛІС (AFTERNOON BREAK)',
+    visible: true,
+  },
+  { id: 'sch-p7', period: 7, startTime: '15:20', endTime: '16:05' },
+  { id: 'sch-p8', period: 8, startTime: '16:15', endTime: '17:00' },
 ];
 
-export const TUTORING_PERIODS: TimetablePeriod[] = [
-  { period: 1, timeRange: '17:15 – 18:00' },
-  { period: 2, timeRange: '18:10 – 18:55' },
-  { period: 3, timeRange: '19:05 – 19:50' },
-  { period: 4, timeRange: '20:00 – 20:45' },
-  { period: 5, timeRange: '20:55 – 21:40' },
+export const DEFAULT_TUTORING_SLOTS: TimetablePeriodSlot[] = [
+  { id: 'tut-p1', period: 1, startTime: '17:15', endTime: '18:00' },
+  { id: 'tut-p2', period: 2, startTime: '18:10', endTime: '18:55' },
+  { id: 'tut-p3', period: 3, startTime: '19:05', endTime: '19:50' },
+  { id: 'tut-p4', period: 4, startTime: '20:00', endTime: '20:45' },
+  { id: 'tut-p5', period: 5, startTime: '20:55', endTime: '21:40' },
 ];
+
+export function getDefaultSchoolSlots(): TimetablePeriodSlot[] {
+  return DEFAULT_SCHOOL_SLOTS.map((s) => ({ ...s }));
+}
+
+export function getDefaultTutoringSlots(): TimetablePeriodSlot[] {
+  return DEFAULT_TUTORING_SLOTS.map((s) => ({ ...s }));
+}
+
+export const SCHOOL_PERIODS: TimetablePeriod[] = DEFAULT_SCHOOL_SLOTS.map((s) => ({
+  period: s.period,
+  timeRange: `${s.startTime} – ${s.endTime}`,
+  isBreak: s.isBreak,
+  label: s.isBreak ? `${s.label} ${s.startTime} – ${s.endTime}` : s.label,
+}));
+
+export const TUTORING_PERIODS: TimetablePeriod[] = DEFAULT_TUTORING_SLOTS.map((s) => ({
+  period: s.period,
+  timeRange: `${s.startTime} – ${s.endTime}`,
+  isBreak: s.isBreak,
+  label: s.label,
+}));
 
 export const SCHOOL_WEEKDAYS = [
   { dayOfWeek: 1, nameKk: 'Дүйсенбі', nameEn: 'Monday', shortName: 'Дүй' },
@@ -821,9 +867,36 @@ export const INITIAL_TUTORING_LESSONS: ScheduleItem[] = [
 ];
 
 // Helper to determine the period of a lesson if startPeriod is not set
-export function inferPeriodFromTime(timeStr: string, isTutoring = false): { startPeriod: number; endPeriod: number } {
+export function inferPeriodFromTime(
+  timeStr: string,
+  isTutoring = false,
+  customSlots?: TimetablePeriodSlot[]
+): { startPeriod: number; endPeriod: number } {
   const [h, m] = (timeStr || '09:00').split(':').map(Number);
   const minutes = (h || 0) * 60 + (m || 0);
+
+  if (customSlots && customSlots.length > 0) {
+    const teachingSlots = customSlots.filter((s) => !s.isBreak);
+    if (teachingSlots.length > 0) {
+      let closest = teachingSlots[0];
+      let minDiff = Infinity;
+      for (const slot of teachingSlots) {
+        const [sh, sm] = slot.startTime.split(':').map(Number);
+        const [eh, em] = slot.endTime.split(':').map(Number);
+        const startMin = (sh || 0) * 60 + (sm || 0);
+        const endMin = (eh || 0) * 60 + (em || 0);
+        if (minutes >= startMin && minutes < endMin) {
+          return { startPeriod: slot.period, endPeriod: slot.period };
+        }
+        const diff = Math.abs(minutes - startMin);
+        if (diff < minDiff) {
+          minDiff = diff;
+          closest = slot;
+        }
+      }
+      return { startPeriod: closest.period, endPeriod: closest.period };
+    }
+  }
 
   if (isTutoring) {
     if (minutes < 18 * 60) return { startPeriod: 1, endPeriod: 1 };
@@ -844,3 +917,137 @@ export function inferPeriodFromTime(timeStr: string, isTutoring = false): { star
   if (minutes < 16 * 60 + 10) return { startPeriod: 7, endPeriod: 7 };
   return { startPeriod: 8, endPeriod: 8 };
 }
+
+export function getPeriodTimeRange(
+  slots: TimetablePeriodSlot[],
+  startPeriod: number,
+  endPeriod: number
+): { startTime: string; endTime: string } | null {
+  const teaching = slots.filter((s) => !s.isBreak);
+  const startSlot = teaching.find((s) => s.period === startPeriod);
+  const endSlot = teaching.find((s) => s.period === endPeriod);
+  if (startSlot && endSlot) {
+    return { startTime: startSlot.startTime, endTime: endSlot.endTime };
+  }
+  if (startSlot) {
+    return { startTime: startSlot.startTime, endTime: startSlot.endTime };
+  }
+  return null;
+}
+
+export function syncLessonsWithSlots(
+  lessons: ScheduleItem[],
+  slots: TimetablePeriodSlot[],
+  timetableType: 'school' | 'tutoring'
+): ScheduleItem[] {
+  return lessons.map((lesson) => {
+    const lessonType =
+      lesson.timetableType || (lesson.category === 'tutoring' ? 'tutoring' : 'school');
+    if (lessonType !== timetableType) return lesson;
+    if (typeof lesson.startPeriod !== 'number') return lesson;
+    const endP = typeof lesson.endPeriod === 'number' ? lesson.endPeriod : lesson.startPeriod;
+    const range = getPeriodTimeRange(slots, lesson.startPeriod, endP);
+    if (!range) return lesson;
+    return {
+      ...lesson,
+      startTime: range.startTime,
+      endTime: range.endTime,
+    };
+  });
+}
+
+function getSlotSpanIndices(
+  teachingSlots: TimetablePeriodSlot[],
+  startPeriod: number,
+  endPeriod: number
+): [number, number] | null {
+  const sIdx = teachingSlots.findIndex((s) => s.period === startPeriod);
+  const eIdx = teachingSlots.findIndex((s) => s.period === endPeriod);
+  if (sIdx === -1 && eIdx === -1) return null;
+  const start = sIdx === -1 ? eIdx : sIdx;
+  const end = eIdx === -1 ? sIdx : eIdx;
+  return start <= end ? [start, end] : [end, start];
+}
+
+export function findLessonConflict(
+  candidate: {
+    id?: string;
+    dayOfWeek: number;
+    startPeriod: number;
+    endPeriod: number;
+    startTime?: string;
+    endTime?: string;
+    timetableType: 'school' | 'tutoring';
+  },
+  existingLessons: ScheduleItem[],
+  slots: TimetablePeriodSlot[]
+): ScheduleItem | null {
+  const teachingSlots = slots.filter((s) => !s.isBreak);
+  const candSpan = getSlotSpanIndices(teachingSlots, candidate.startPeriod, candidate.endPeriod);
+
+  const candDay = candidate.dayOfWeek === 0 ? 7 : candidate.dayOfWeek;
+
+  for (const item of existingLessons) {
+    if (candidate.id && item.id === candidate.id) continue;
+    const itemType = item.timetableType || (item.category === 'tutoring' ? 'tutoring' : 'school');
+    if (itemType !== candidate.timetableType) continue;
+
+    let itemDay = item.dayOfWeek;
+    if (typeof itemDay !== 'number' && item.date) {
+      const jsDay = new Date(item.date).getDay();
+      itemDay = jsDay === 0 ? 7 : jsDay;
+    }
+    const normalizedItemDay = itemDay === 0 ? 7 : itemDay ?? 1;
+    if (normalizedItemDay !== candDay) continue;
+
+    const itemStartP =
+      typeof item.startPeriod === 'number'
+        ? item.startPeriod
+        : inferPeriodFromTime(item.startTime, candidate.timetableType === 'tutoring', slots).startPeriod;
+    const itemEndP =
+      typeof item.endPeriod === 'number'
+        ? item.endPeriod
+        : inferPeriodFromTime(item.endTime, candidate.timetableType === 'tutoring', slots).endPeriod;
+
+    const itemSpan = getSlotSpanIndices(teachingSlots, itemStartP, itemEndP);
+
+    if (candSpan && itemSpan) {
+      if (candSpan[0] <= itemSpan[1] && candSpan[1] >= itemSpan[0]) {
+        return item;
+      }
+    } else {
+      // Fallback numeric period overlap
+      const cMin = Math.min(candidate.startPeriod, candidate.endPeriod);
+      const cMax = Math.max(candidate.startPeriod, candidate.endPeriod);
+      const iMin = Math.min(itemStartP, itemEndP);
+      const iMax = Math.max(itemStartP, itemEndP);
+      if (cMin <= iMax && cMax >= iMin) {
+        return item;
+      }
+    }
+  }
+
+  return null;
+}
+
+export function getTeachingRowSpan(
+  slots: TimetablePeriodSlot[],
+  startPeriod: number,
+  endPeriod: number
+): { startRowIdx: number; endRowIdx: number; rowSpan: number; teachingCount: number } | null {
+  const visibleSlots = slots.filter((s) => !s.isBreak || s.visible !== false);
+  const startRowIdx = visibleSlots.findIndex((s) => !s.isBreak && s.period === startPeriod);
+  const endRowIdx = visibleSlots.findIndex((s) => !s.isBreak && s.period === endPeriod);
+  if (startRowIdx === -1) return null;
+  const resolvedEndIdx = endRowIdx >= startRowIdx ? endRowIdx : startRowIdx;
+  const teachingCount = visibleSlots
+    .slice(startRowIdx, resolvedEndIdx + 1)
+    .filter((s) => !s.isBreak).length;
+  return {
+    startRowIdx,
+    endRowIdx: resolvedEndIdx,
+    rowSpan: resolvedEndIdx - startRowIdx + 1,
+    teachingCount: Math.max(1, teachingCount),
+  };
+}
+

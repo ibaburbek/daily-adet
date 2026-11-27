@@ -69,12 +69,25 @@ export interface BackgroundConfig {
   overlayOpacity: number; // 0.1 to 0.9
 }
 
+export interface TimetablePeriodSlot {
+  id: string;
+  period: number; // Teaching period number (e.g., 0, 1, 2...). Unused/negative for breaks
+  startTime: string; // HH:mm 24-hour
+  endTime: string; // HH:mm 24-hour
+  isBreak?: boolean;
+  label?: string; // Break or lunch label
+  visible?: boolean; // Whether break/lunch row is displayed (defaults to true)
+}
+
 export interface AppDataBackup {
   version: number;
   exportedAt: string;
   tasks: Task[];
   habits: Habit[];
   schedule: ScheduleItem[];
+  schoolSlots?: TimetablePeriodSlot[];
+  tutoringSlots?: TimetablePeriodSlot[];
   theme: ThemeMode;
   backgroundConfig: BackgroundConfig;
 }
+

@@ -33,10 +33,16 @@ export const CompletionToast: React.FC = () => {
         </div>
         <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--color-text-primary)]">
           <span className="font-semibold text-[var(--color-accent-primary)]">
-            {lastCompletedItem.type === 'task' ? 'Тапсырма' : 'Әдет'} орындалды:
+            {lastCompletedItem.type === 'task'
+              ? 'Тапсырма орындалды:'
+              : lastCompletedItem.type === 'habit'
+              ? 'Әдет орындалды:'
+              : `${lastCompletedItem.customLabel || 'Хабарлама'}:`}
           </span>
-          <span className="truncate max-w-[180px] sm:max-w-[260px]">
-            «{lastCompletedItem.title}»
+          <span className="truncate max-w-[200px] sm:max-w-[300px]">
+            {lastCompletedItem.type === 'info'
+              ? lastCompletedItem.title
+              : `«${lastCompletedItem.title}»`}
           </span>
           <Sparkles className="w-3.5 h-3.5 text-[var(--color-accent-secondary)] shrink-0" />
         </div>

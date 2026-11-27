@@ -10,6 +10,7 @@ import {
   ChevronRight,
   Calendar,
   Sparkles,
+  Settings,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import {
@@ -18,6 +19,7 @@ import {
   timeToMinutes,
 } from '../utils/kazakh-date';
 import { ScheduleItem } from '../types';
+import { ScheduleSettingsModal } from './ScheduleSettingsModal';
 
 interface ScheduleViewProps {
   onOpenNewScheduleModal: () => void;
@@ -53,6 +55,8 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
     toggleScheduleItem,
     deleteScheduleItem,
   } = useApp();
+
+  const [isSettingsOpen, setIsSettingsOpen] = React.useState(false);
 
   // Sort today's schedule chronologically
   const sortedSchedule = useMemo(() => {
@@ -110,8 +114,16 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
           </div>
 
           <button
+            onClick={() => setIsSettingsOpen(true)}
+            className="flex items-center gap-1.5 text-xs font-semibold px-3 py-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-sec-bg)] text-[var(--color-text-primary)] hover:border-[var(--color-accent-primary)] transition-all active:scale-95 cursor-pointer"
+          >
+            <Settings className="w-4 h-4 text-[var(--color-accent-primary)]" />
+            <span>⚙️ Schedule Settings</span>
+          </button>
+
+          <button
             onClick={onOpenNewScheduleModal}
-            className="flex items-center gap-1.5 text-xs font-bold px-3.5 py-2 rounded-xl text-[#101923] transition-all active:scale-95 shadow-sm"
+            className="flex items-center gap-1.5 text-xs font-bold px-3.5 py-2 rounded-xl text-[#101923] transition-all active:scale-95 shadow-sm cursor-pointer"
             style={{
               backgroundColor: 'var(--color-accent-primary)',
             }}
@@ -264,6 +276,11 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
           })}
         </div>
       )}
+
+      <ScheduleSettingsModal
+        isOpen={isSettingsOpen}
+        onClose={() => setIsSettingsOpen(false)}
+      />
     </div>
   );
 };

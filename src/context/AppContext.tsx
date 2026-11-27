@@ -7,6 +7,7 @@ import {
   BackgroundConfig,
   BackgroundPresetId,
   AppDataBackup,
+  TimetablePeriodSlot,
 } from '../types';
 import { toIsoDate, getScheduleItemsForDay } from '../utils/kazakh-date';
 import { getInitialDemoData } from '../utils/initial-data';
@@ -15,7 +16,14 @@ import {
   getCustomBackgroundFromIDB,
   deleteCustomBackgroundFromIDB,
 } from '../utils/idb-storage';
-import { inferPeriodFromTime } from '../utils/timetable-data';
+import {
+  inferPeriodFromTime,
+  getDefaultSchoolSlots,
+  getDefaultTutoringSlots,
+  INITIAL_SCHOOL_LESSONS,
+  INITIAL_TUTORING_LESSONS,
+  syncLessonsWithSlots,
+} from '../utils/timetable-data';
 import { getPresetById } from '../utils/background-presets';
 
 export type ActiveTab = 'dashboard' | 'schedule' | 'tasks' | 'habits' | 'settings';
@@ -51,10 +59,18 @@ interface AppContextType {
   // Schedule
   schedule: ScheduleItem[];
   selectedDateSchedule: ScheduleItem[];
+  schoolSlots: TimetablePeriodSlot[];
+  tutoringSlots: TimetablePeriodSlot[];
   addScheduleItem: (item: Omit<ScheduleItem, 'id'>) => void;
   updateScheduleItem: (id: string, updates: Partial<ScheduleItem>) => void;
   toggleScheduleItem: (id: string) => void;
   deleteScheduleItem: (id: string) => void;
+  saveScheduleSettings: (params: {
+    schoolSlots: TimetablePeriodSlot[];
+    tutoringSlots: TimetablePeriodSlot[];
+    schedule: ScheduleItem[];
+  }) => void;
+  resetTimetableToDefault: (timetableType: 'school' | 'tutoring') => void;
 
   // Theme & Background
   theme: ThemeMode;
@@ -70,8 +86,9 @@ interface AppContextType {
   setOverlayOpacity: (opacity: number) => void;
 
   // Completion Animation & Toast Notification
-  lastCompletedItem: { title: string; type: 'task' | 'habit' } | null;
+  lastCompletedItem: { title: string; type: 'task' | 'habit' | 'info'; customLabel?: string } | null;
   clearLastCompleted: () => void;
+  showToast: (title: string, customLabel?: string) => void;
 
   // Backup & Reset
   exportBackup: () => void;
@@ -83,6 +100,9 @@ const STORAGE_KEYS = {
   TASKS: 'dailyflow_tasks_v2',
   HABITS: 'dailyflow_habits_v2',
   SCHEDULE: 'dailyflow_schedule_v2',
+  SCHOOL_SLOTS: 'dailyflow_school_slots_v1',
+  TUTORING_SLOTS: 'dailyflow_tutoring_slots_v1',
+  SCHEDULE_MIGRATED_V3: 'dailyflow_schedule_migrated_v3',
   THEME: 'dailyflow_theme_v2',
   BG_CONFIG: 'dailyflow_bg_config_v2',
 };
@@ -103,7 +123,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const isViewingToday = useMemo(() => selectedDateStr === toIsoDate(new Date()), [selectedDateStr]);
 
   // Animation trigger
-  const [lastCompletedItem, setLastCompletedItem] = useState<{ title: string; type: 'task' | 'habit' } | null>(null);
+  const [lastCompletedItem, setLastCompletedItem] = useState<{
+    title: string;
+    type: 'task' | 'habit' | 'info';
+    customLabel?: string;
+  } | null>(null);
 
   // Initialize or load state
   const [tasks, setTasks] = useState<Task[]>(() => {
@@ -126,55 +150,91 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return getInitialDemoData().habits;
   });
 
+  const [schoolSlots, setSchoolSlots] = useState<TimetablePeriodSlot[]>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEYS.SCHOOL_SLOTS);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch (e) {
+      console.error(e);
+    }
+    return getDefaultSchoolSlots();
+  });
+
+  const [tutoringSlots, setTutoringSlots] = useState<TimetablePeriodSlot[]>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEYS.TUTORING_SLOTS);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch (e) {
+      console.error(e);
+    }
+    return getDefaultTutoringSlots();
+  });
+
   const [schedule, setSchedule] = useState<ScheduleItem[]>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEYS.SCHEDULE);
-      if (saved) {
+      const alreadyMigrated = localStorage.getItem(STORAGE_KEYS.SCHEDULE_MIGRATED_V3) === '1';
+      if (saved !== null) {
         const parsed: ScheduleItem[] = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          // Backward-compatible migration: ensure dayOfWeek, timetableType, and periods are populated
-          const migrated = parsed.map((item) => {
-            let dayOfWeek = item.dayOfWeek;
-            if (typeof dayOfWeek !== 'number' && item.date) {
-              const d = new Date(item.date);
-              const jsDay = d.getDay();
-              dayOfWeek = jsDay === 0 ? 7 : jsDay;
-            }
-            const timetableType = item.timetableType || (item.category === 'tutoring' ? 'tutoring' : 'school');
-            let startPeriod = item.startPeriod;
-            let endPeriod = item.endPeriod;
-            if (typeof startPeriod !== 'number') {
-              const inferred = inferPeriodFromTime(item.startTime, timetableType === 'tutoring');
-              startPeriod = inferred.startPeriod;
-              endPeriod = typeof endPeriod === 'number' ? endPeriod : inferred.endPeriod;
-            }
-            return {
-              ...item,
-              dayOfWeek: dayOfWeek ?? 1,
-              recurringWeekly: item.recurringWeekly ?? true,
-              timetableType,
-              startPeriod,
-              endPeriod: endPeriod ?? startPeriod,
-            };
-          });
-
-          // Ensure school merged lessons (like school-mon-3-4) are present
-          const hasSchoolMerged = migrated.some(
-            (i) => i.id === 'school-mon-3-4' || (i.startPeriod === 3 && i.endPeriod === 4)
-          );
-          if (!hasSchoolMerged) {
-            const demo = getInitialDemoData().schedule;
-            const existingIds = new Set(migrated.map((m) => m.id));
-            const newDemo = demo.filter((d) => !existingIds.has(d.id));
-            return [...migrated, ...newDemo];
+        if (Array.isArray(parsed)) {
+          if (parsed.length === 0 && alreadyMigrated) {
+            return [];
           }
+          if (parsed.length > 0) {
+            // Backward-compatible migration: ensure dayOfWeek, timetableType, and periods are populated
+            const migrated = parsed.map((item) => {
+              let dayOfWeek = item.dayOfWeek;
+              if (typeof dayOfWeek !== 'number' && item.date) {
+                const d = new Date(item.date);
+                const jsDay = d.getDay();
+                dayOfWeek = jsDay === 0 ? 7 : jsDay;
+              }
+              const timetableType =
+                item.timetableType || (item.category === 'tutoring' ? 'tutoring' : 'school');
+              let startPeriod = item.startPeriod;
+              let endPeriod = item.endPeriod;
+              if (typeof startPeriod !== 'number') {
+                const inferred = inferPeriodFromTime(item.startTime, timetableType === 'tutoring');
+                startPeriod = inferred.startPeriod;
+                endPeriod = typeof endPeriod === 'number' ? endPeriod : inferred.endPeriod;
+              }
+              return {
+                ...item,
+                dayOfWeek: dayOfWeek ?? 1,
+                recurringWeekly: item.recurringWeekly ?? true,
+                timetableType,
+                startPeriod,
+                endPeriod: endPeriod ?? startPeriod,
+              };
+            });
 
-          return migrated;
+            if (!alreadyMigrated) {
+              localStorage.setItem(STORAGE_KEYS.SCHEDULE_MIGRATED_V3, '1');
+              const hasSchoolMerged = migrated.some(
+                (i) => i.id === 'school-mon-3-4' || (i.startPeriod === 3 && i.endPeriod === 4)
+              );
+              if (!hasSchoolMerged) {
+                const demo = getInitialDemoData().schedule;
+                const existingIds = new Set(migrated.map((m) => m.id));
+                const newDemo = demo.filter((d) => !existingIds.has(d.id));
+                return [...migrated, ...newDemo];
+              }
+            }
+
+            return migrated;
+          }
         }
       }
     } catch (e) {
       console.error(e);
     }
+    localStorage.setItem(STORAGE_KEYS.SCHEDULE_MIGRATED_V3, '1');
     return getInitialDemoData().schedule;
   });
 
@@ -287,6 +347,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     localStorage.setItem(STORAGE_KEYS.SCHEDULE, JSON.stringify(schedule));
   }, [schedule]);
+
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEYS.SCHOOL_SLOTS, JSON.stringify(schoolSlots));
+  }, [schoolSlots]);
+
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEYS.TUTORING_SLOTS, JSON.stringify(tutoringSlots));
+  }, [tutoringSlots]);
 
   useEffect(() => {
     localStorage.setItem(STORAGE_KEYS.THEME, theme);
@@ -440,6 +508,62 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setSchedule((prev) => prev.filter((s) => s.id !== id));
   };
 
+  const saveScheduleSettings = ({
+    schoolSlots: nextSchoolSlots,
+    tutoringSlots: nextTutoringSlots,
+    schedule: nextSchedule,
+  }: {
+    schoolSlots: TimetablePeriodSlot[];
+    tutoringSlots: TimetablePeriodSlot[];
+    schedule: ScheduleItem[];
+  }) => {
+    let synced = syncLessonsWithSlots(nextSchedule, nextSchoolSlots, 'school');
+    synced = syncLessonsWithSlots(synced, nextTutoringSlots, 'tutoring');
+
+    setSchoolSlots(nextSchoolSlots);
+    setTutoringSlots(nextTutoringSlots);
+    setSchedule(synced);
+    localStorage.setItem(STORAGE_KEYS.SCHEDULE_MIGRATED_V3, '1');
+    setLastCompletedItem({
+      title: 'Өзгерістер сәтті сақталды (Schedule saved)',
+      type: 'info',
+      customLabel: 'Кесте жаңартылды',
+    });
+  };
+
+  const resetTimetableToDefault = (timetableType: 'school' | 'tutoring') => {
+    if (timetableType === 'school') {
+      const defaults = getDefaultSchoolSlots();
+      setSchoolSlots(defaults);
+      setSchedule((prev) => {
+        const keepTutoring = prev.filter(
+          (item) => (item.timetableType || (item.category === 'tutoring' ? 'tutoring' : 'school')) === 'tutoring'
+        );
+        return [...INITIAL_SCHOOL_LESSONS.map((l) => ({ ...l })), ...keepTutoring];
+      });
+      setLastCompletedItem({
+        title: 'Мектеп кестесі бастапқы күйге келтірілді',
+        type: 'info',
+        customLabel: 'Қалпына келтірілді',
+      });
+    } else {
+      const defaults = getDefaultTutoringSlots();
+      setTutoringSlots(defaults);
+      setSchedule((prev) => {
+        const keepSchool = prev.filter(
+          (item) => (item.timetableType || (item.category === 'tutoring' ? 'tutoring' : 'school')) !== 'tutoring'
+        );
+        return [...keepSchool, ...INITIAL_TUTORING_LESSONS.map((l) => ({ ...l }))];
+      });
+      setLastCompletedItem({
+        title: 'Репетиторлық кесте бастапқы күйге келтірілді',
+        type: 'info',
+        customLabel: 'Қалпына келтірілді',
+      });
+    }
+    localStorage.setItem(STORAGE_KEYS.SCHEDULE_MIGRATED_V3, '1');
+  };
+
   // Theme actions
   const setTheme = (mode: ThemeMode) => {
     setThemeState(mode);
@@ -493,14 +617,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setLastCompletedItem(null);
   };
 
+  const showToast = (title: string, customLabel = 'Сақталды') => {
+    setLastCompletedItem({ title, type: 'info', customLabel });
+  };
+
   // Backup & Restore
   const exportBackup = () => {
     const backup: AppDataBackup = {
-      version: 2,
+      version: 3,
       exportedAt: new Date().toISOString(),
       tasks,
       habits,
       schedule,
+      schoolSlots,
+      tutoringSlots,
       theme,
       backgroundConfig,
     };
@@ -528,6 +658,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setTasks(data.tasks);
       setHabits(data.habits);
       setSchedule(data.schedule);
+
+      if (Array.isArray(data.schoolSlots) && data.schoolSlots.length > 0) {
+        setSchoolSlots(data.schoolSlots);
+      }
+      if (Array.isArray(data.tutoringSlots) && data.tutoringSlots.length > 0) {
+        setTutoringSlots(data.tutoringSlots);
+      }
 
       if (data.theme && ['dark', 'light', 'system'].includes(data.theme)) {
         setThemeState(data.theme);
@@ -560,6 +697,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setTasks(demo.tasks);
     setHabits(demo.habits);
     setSchedule(demo.schedule);
+    setSchoolSlots(getDefaultSchoolSlots());
+    setTutoringSlots(getDefaultTutoringSlots());
     setThemeState('dark');
     setBackgroundConfig(DEFAULT_BG_CONFIG);
   };
@@ -589,10 +728,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         deleteHabit,
         schedule,
         selectedDateSchedule,
+        schoolSlots,
+        tutoringSlots,
         addScheduleItem,
         updateScheduleItem,
         toggleScheduleItem,
         deleteScheduleItem,
+        saveScheduleSettings,
+        resetTimetableToDefault,
         theme,
         resolvedTheme,
         setTheme,
@@ -605,6 +748,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setOverlayOpacity,
         lastCompletedItem,
         clearLastCompleted,
+        showToast,
         exportBackup,
         importBackup,
         resetToSampleData,

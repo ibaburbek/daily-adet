@@ -1,7 +1,8 @@
-import React, { useState, useEffect } from 'react';
-import { X, Clock, Calendar, AlertCircle, MapPin, Users, Repeat, Layers } from 'lucide-react';
+import React, { useState, useEffect, useMemo } from 'react';
+import { X, Clock, Calendar, AlertTriangle, MapPin, Users, Repeat, Layers, Trash2 } from 'lucide-react';
 import { ScheduleItem } from '../types';
 import { useApp } from '../context/AppContext';
+import { findLessonConflict, getPeriodTimeRange } from '../utils/timetable-data';
 
 interface ScheduleModalProps {
   isOpen: boolean;
@@ -23,43 +24,6 @@ const WEEKDAY_OPTIONS = [
   { value: 7, label: 'Жексенбі (Sunday)' },
 ];
 
-interface PeriodPreset {
-  id: string;
-  label: string;
-  startTime: string;
-  endTime: string;
-  startPeriod: number;
-  endPeriod: number;
-  isMerged?: boolean;
-}
-
-const SCHOOL_PERIOD_PRESETS: PeriodPreset[] = [
-  { id: 'p0', label: '0-сабақ (08:00 – 08:45)', startTime: '08:00', endTime: '08:45', startPeriod: 0, endPeriod: 0 },
-  { id: 'p1', label: '1-сабақ (08:55 – 09:40)', startTime: '08:55', endTime: '09:40', startPeriod: 1, endPeriod: 1 },
-  { id: 'p2', label: '2-сабақ (09:50 – 10:35)', startTime: '09:50', endTime: '10:35', startPeriod: 2, endPeriod: 2 },
-  { id: 'p1-2', label: '1–2 сабақ [Қос сабақ / Merged] (08:55 – 10:35)', startTime: '08:55', endTime: '10:35', startPeriod: 1, endPeriod: 2, isMerged: true },
-  { id: 'p3', label: '3-сабақ (10:55 – 11:40)', startTime: '10:55', endTime: '11:40', startPeriod: 3, endPeriod: 3 },
-  { id: 'p4', label: '4-сабақ (11:50 – 12:35)', startTime: '11:50', endTime: '12:35', startPeriod: 4, endPeriod: 4 },
-  { id: 'p3-4', label: '3–4 сабақ [Қос сабақ / Merged] (10:55 – 12:35)', startTime: '10:55', endTime: '12:35', startPeriod: 3, endPeriod: 4, isMerged: true },
-  { id: 'p5', label: '5-сабақ (13:25 – 14:10)', startTime: '13:25', endTime: '14:10', startPeriod: 5, endPeriod: 5 },
-  { id: 'p6', label: '6-сабақ (14:20 – 15:05)', startTime: '14:20', endTime: '15:05', startPeriod: 6, endPeriod: 6 },
-  { id: 'p5-6', label: '5–6 сабақ [Қос сабақ / Merged] (13:25 – 15:05)', startTime: '13:25', endTime: '15:05', startPeriod: 5, endPeriod: 6, isMerged: true },
-  { id: 'p7', label: '7-сабақ (15:20 – 16:05)', startTime: '15:20', endTime: '16:05', startPeriod: 7, endPeriod: 7 },
-  { id: 'p8', label: '8-сабақ (16:15 – 17:00)', startTime: '16:15', endTime: '17:00', startPeriod: 8, endPeriod: 8 },
-  { id: 'p7-8', label: '7–8 сабақ [Қос сабақ / Merged] (15:20 – 17:00)', startTime: '15:20', endTime: '17:00', startPeriod: 7, endPeriod: 8, isMerged: true },
-];
-
-const TUTORING_PERIOD_PRESETS: PeriodPreset[] = [
-  { id: 't1', label: '1-пара (17:15 – 18:00)', startTime: '17:15', endTime: '18:00', startPeriod: 1, endPeriod: 1 },
-  { id: 't2', label: '2-пара (18:10 – 18:55)', startTime: '18:10', endTime: '18:55', startPeriod: 2, endPeriod: 2 },
-  { id: 't1-2', label: '1–2 қос пара [Merged] (17:15 – 18:55)', startTime: '17:15', endTime: '18:55', startPeriod: 1, endPeriod: 2, isMerged: true },
-  { id: 't3', label: '3-пара (19:05 – 19:50)', startTime: '19:05', endTime: '19:50', startPeriod: 3, endPeriod: 3 },
-  { id: 't2-3', label: '2–3 қос пара [Merged] (18:10 – 19:50)', startTime: '18:10', endTime: '19:50', startPeriod: 2, endPeriod: 3, isMerged: true },
-  { id: 't4', label: '4-пара (20:00 – 20:45)', startTime: '20:00', endTime: '20:45', startPeriod: 4, endPeriod: 4 },
-  { id: 't5', label: '5-пара (20:55 – 21:40)', startTime: '20:55', endTime: '21:40', startPeriod: 5, endPeriod: 5 },
-  { id: 't4-5', label: '4–5 қос пара [Merged] (20:00 – 21:40)', startTime: '20:00', endTime: '21:40', startPeriod: 4, endPeriod: 5, isMerged: true },
-];
-
 export const ScheduleModal: React.FC<ScheduleModalProps> = ({
   isOpen,
   onClose,
@@ -69,12 +33,21 @@ export const ScheduleModal: React.FC<ScheduleModalProps> = ({
   prefillPeriod,
   prefillTimetableType,
 }) => {
-  const { addScheduleItem, updateScheduleItem, selectedDateStr } = useApp();
+  const {
+    addScheduleItem,
+    updateScheduleItem,
+    deleteScheduleItem,
+    selectedDateStr,
+    schoolSlots,
+    tutoringSlots,
+    schedule,
+    showToast,
+  } = useApp();
 
   const [timetableType, setTimetableType] = useState<'school' | 'tutoring'>('school');
-  const [selectedPresetId, setSelectedPresetId] = useState<string>('p1');
-  const [startPeriod, setStartPeriod] = useState<number | undefined>(1);
-  const [endPeriod, setEndPeriod] = useState<number | undefined>(1);
+  const [startPeriod, setStartPeriod] = useState<number>(1);
+  const [endPeriod, setEndPeriod] = useState<number>(1);
+  const [useCustomTime, setUseCustomTime] = useState<boolean>(false);
   const [title, setTitle] = useState('');
   const [date, setDate] = useState(prefillDate || selectedDateStr);
   const [startTime, setStartTime] = useState('08:55');
@@ -87,12 +60,23 @@ export const ScheduleModal: React.FC<ScheduleModalProps> = ({
   const [dayOfWeek, setDayOfWeek] = useState(prefillDayOfWeek || 1);
   const [error, setError] = useState<string | null>(null);
 
+  const activeSlots = timetableType === 'school' ? schoolSlots : tutoringSlots;
+  const teachingSlots = useMemo(
+    () => activeSlots.filter((s) => !s.isBreak),
+    [activeSlots]
+  );
+
   // Sync state when modal opens or props change
   useEffect(() => {
     if (!isOpen) return;
 
     if (scheduleToEdit) {
-      const type = scheduleToEdit.timetableType || (scheduleToEdit.category === 'tutoring' ? 'tutoring' : 'school');
+      const type =
+        scheduleToEdit.timetableType ||
+        (scheduleToEdit.category === 'tutoring' ? 'tutoring' : 'school');
+      const targetSlots = (type === 'school' ? schoolSlots : tutoringSlots).filter(
+        (s) => !s.isBreak
+      );
       setTimetableType(type);
       setTitle(scheduleToEdit.title);
       setDate(scheduleToEdit.date);
@@ -103,20 +87,18 @@ export const ScheduleModal: React.FC<ScheduleModalProps> = ({
       setRoom(scheduleToEdit.room || '');
       setGroupName(scheduleToEdit.groupName || '');
       setRecurringWeekly(scheduleToEdit.recurringWeekly !== false);
-      setStartPeriod(scheduleToEdit.startPeriod);
-      setEndPeriod(scheduleToEdit.endPeriod ?? scheduleToEdit.startPeriod);
 
-      // Match preset if possible
-      const presets = type === 'school' ? SCHOOL_PERIOD_PRESETS : TUTORING_PERIOD_PRESETS;
-      const matched = presets.find(
-        (p) =>
-          p.startPeriod === scheduleToEdit.startPeriod &&
-          p.endPeriod === (scheduleToEdit.endPeriod ?? scheduleToEdit.startPeriod)
-      );
-      setSelectedPresetId(matched ? matched.id : 'custom');
+      const sP = scheduleToEdit.startPeriod ?? targetSlots[0]?.period ?? 1;
+      const eP = scheduleToEdit.endPeriod ?? sP;
+      setStartPeriod(sP);
+      setEndPeriod(eP);
+
+      const hasMatchingSlots =
+        targetSlots.some((s) => s.period === sP) && targetSlots.some((s) => s.period === eP);
+      setUseCustomTime(!hasMatchingSlots);
 
       if (typeof scheduleToEdit.dayOfWeek === 'number') {
-        setDayOfWeek(scheduleToEdit.dayOfWeek);
+        setDayOfWeek(scheduleToEdit.dayOfWeek === 0 ? 7 : scheduleToEdit.dayOfWeek);
       } else if (scheduleToEdit.date) {
         const d = new Date(scheduleToEdit.date);
         const jsDay = d.getDay();
@@ -125,8 +107,10 @@ export const ScheduleModal: React.FC<ScheduleModalProps> = ({
         setDayOfWeek(1);
       }
     } else {
-      // New item creation
       const type = prefillTimetableType || 'school';
+      const targetSlots = (type === 'school' ? schoolSlots : tutoringSlots).filter(
+        (s) => !s.isBreak
+      );
       setTimetableType(type);
       setTitle('');
       setDate(prefillDate || selectedDateStr);
@@ -135,22 +119,18 @@ export const ScheduleModal: React.FC<ScheduleModalProps> = ({
       setRoom('');
       setGroupName('');
       setRecurringWeekly(true);
+      setUseCustomTime(false);
 
-      const presets = type === 'school' ? SCHOOL_PERIOD_PRESETS : TUTORING_PERIOD_PRESETS;
-      let targetPreset: PeriodPreset | undefined;
+      const initialSlot =
+        typeof prefillPeriod === 'number'
+          ? targetSlots.find((s) => s.period === prefillPeriod) || targetSlots[0]
+          : targetSlots[0];
 
-      if (typeof prefillPeriod === 'number') {
-        targetPreset = presets.find((p) => p.startPeriod === prefillPeriod && p.startPeriod === p.endPeriod);
-      }
-      if (!targetPreset) {
-        targetPreset = presets[0];
-      }
-
-      setSelectedPresetId(targetPreset.id);
-      setStartPeriod(targetPreset.startPeriod);
-      setEndPeriod(targetPreset.endPeriod);
-      setStartTime(targetPreset.startTime);
-      setEndTime(targetPreset.endTime);
+      const p = initialSlot?.period ?? 1;
+      setStartPeriod(p);
+      setEndPeriod(p);
+      setStartTime(initialSlot?.startTime || '08:55');
+      setEndTime(initialSlot?.endTime || '09:40');
 
       if (prefillDayOfWeek) {
         setDayOfWeek(prefillDayOfWeek);
@@ -161,38 +141,85 @@ export const ScheduleModal: React.FC<ScheduleModalProps> = ({
       }
     }
     setError(null);
-  }, [isOpen, scheduleToEdit, prefillDayOfWeek, prefillDate, prefillPeriod, prefillTimetableType, selectedDateStr]);
+  }, [
+    isOpen,
+    scheduleToEdit,
+    prefillDayOfWeek,
+    prefillDate,
+    prefillPeriod,
+    prefillTimetableType,
+    selectedDateStr,
+    schoolSlots,
+    tutoringSlots,
+  ]);
+
+  // Keep endPeriod valid and sync times from dynamic slots
+  const endPeriodOptions = useMemo(() => {
+    const sIdx = teachingSlots.findIndex((s) => s.period === startPeriod);
+    if (sIdx === -1) return teachingSlots;
+    return teachingSlots.slice(sIdx);
+  }, [teachingSlots, startPeriod]);
+
+  const spanCount = useMemo(() => {
+    const sIdx = teachingSlots.findIndex((s) => s.period === startPeriod);
+    const eIdx = teachingSlots.findIndex((s) => s.period === endPeriod);
+    if (sIdx === -1 || eIdx === -1 || eIdx < sIdx) return 1;
+    return eIdx - sIdx + 1;
+  }, [teachingSlots, startPeriod, endPeriod]);
 
   if (!isOpen) return null;
 
-  // Change timetable type
+  const availableDays =
+    timetableType === 'school' ? WEEKDAY_OPTIONS.slice(0, 5) : WEEKDAY_OPTIONS;
+
   const handleTypeChange = (type: 'school' | 'tutoring') => {
     setTimetableType(type);
-    const presets = type === 'school' ? SCHOOL_PERIOD_PRESETS : TUTORING_PERIOD_PRESETS;
-    const defaultPreset = presets[0];
-    setSelectedPresetId(defaultPreset.id);
-    setStartPeriod(defaultPreset.startPeriod);
-    setEndPeriod(defaultPreset.endPeriod);
-    setStartTime(defaultPreset.startTime);
-    setEndTime(defaultPreset.endTime);
+    setError(null);
+    const nextSlots = (type === 'school' ? schoolSlots : tutoringSlots).filter(
+      (s) => !s.isBreak
+    );
+    const first = nextSlots[0];
+    if (first) {
+      setStartPeriod(first.period);
+      setEndPeriod(first.period);
+      setStartTime(first.startTime);
+      setEndTime(first.endTime);
+    }
+    if (type === 'school' && dayOfWeek > 5) {
+      setDayOfWeek(1);
+    }
     if (!scheduleToEdit) {
       setCategory(type === 'tutoring' ? 'tutoring' : 'lecture');
     }
   };
 
-  // Change period preset
-  const handlePresetChange = (presetId: string) => {
-    setSelectedPresetId(presetId);
-    if (presetId === 'custom') {
-      return;
+  const handleStartPeriodChange = (newStart: number) => {
+    setStartPeriod(newStart);
+    setError(null);
+    const sIdx = teachingSlots.findIndex((s) => s.period === newStart);
+    const eIdx = teachingSlots.findIndex((s) => s.period === endPeriod);
+    const resolvedEnd = eIdx < sIdx ? newStart : endPeriod;
+    if (eIdx < sIdx) {
+      setEndPeriod(newStart);
     }
-    const presets = timetableType === 'school' ? SCHOOL_PERIOD_PRESETS : TUTORING_PERIOD_PRESETS;
-    const found = presets.find((p) => p.id === presetId);
-    if (found) {
-      setStartPeriod(found.startPeriod);
-      setEndPeriod(found.endPeriod);
-      setStartTime(found.startTime);
-      setEndTime(found.endTime);
+    if (!useCustomTime) {
+      const range = getPeriodTimeRange(activeSlots, newStart, resolvedEnd);
+      if (range) {
+        setStartTime(range.startTime);
+        setEndTime(range.endTime);
+      }
+    }
+  };
+
+  const handleEndPeriodChange = (newEnd: number) => {
+    setEndPeriod(newEnd);
+    setError(null);
+    if (!useCustomTime) {
+      const range = getPeriodTimeRange(activeSlots, startPeriod, newEnd);
+      if (range) {
+        setStartTime(range.startTime);
+        setEndTime(range.endTime);
+      }
     }
   };
 
@@ -203,16 +230,47 @@ export const ScheduleModal: React.FC<ScheduleModalProps> = ({
       return;
     }
 
-    if (startTime >= endTime) {
+    const finalTimes = !useCustomTime
+      ? getPeriodTimeRange(activeSlots, startPeriod, endPeriod) || { startTime, endTime }
+      : { startTime, endTime };
+
+    if (finalTimes.startTime >= finalTimes.endTime) {
       setError('Аяқталу уақыты басталу уақытынан кеш болуы керек.');
+      return;
+    }
+
+    // Overlap check
+    const conflict = findLessonConflict(
+      {
+        id: scheduleToEdit?.id,
+        dayOfWeek,
+        startPeriod,
+        endPeriod,
+        timetableType,
+      },
+      schedule,
+      activeSlots
+    );
+
+    if (conflict) {
+      const dayLabel =
+        WEEKDAY_OPTIONS.find((d) => d.value === dayOfWeek)?.label || `Day ${dayOfWeek}`;
+      const cStart = conflict.startPeriod ?? '?';
+      const cEnd = conflict.endPeriod ?? cStart;
+      const periodText = cStart === cEnd ? `${cStart}-сабақ` : `${cStart}–${cEnd} сабақтар`;
+      setError(
+        `Уақыт қабаттасуы! ${dayLabel} күні ${periodText} аралығында «${conflict.title}${
+          conflict.groupName ? ` (${conflict.groupName})` : ''
+        }» сабағы бар.`
+      );
       return;
     }
 
     const payload: Omit<ScheduleItem, 'id'> = {
       title: title.trim(),
       date,
-      startTime,
-      endTime,
+      startTime: finalTimes.startTime,
+      endTime: finalTimes.endTime,
       category,
       notes: notes.trim() || undefined,
       room: room.trim() || undefined,
@@ -220,21 +278,21 @@ export const ScheduleModal: React.FC<ScheduleModalProps> = ({
       recurringWeekly,
       dayOfWeek,
       startPeriod,
-      endPeriod: endPeriod ?? startPeriod,
+      endPeriod,
       timetableType,
-      completed: false,
+      completed: scheduleToEdit?.completed ?? false,
     };
 
     if (scheduleToEdit) {
       updateScheduleItem(scheduleToEdit.id, payload);
+      showToast(`«${payload.title}» жаңартылды`, 'Кесте');
     } else {
       addScheduleItem(payload);
+      showToast(`«${payload.title}» кестеге қосылды`, 'Кесте');
     }
 
     onClose();
   };
-
-  const currentPresets = timetableType === 'school' ? SCHOOL_PERIOD_PRESETS : TUTORING_PERIOD_PRESETS;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs overflow-y-auto">
@@ -255,7 +313,7 @@ export const ScheduleModal: React.FC<ScheduleModalProps> = ({
               {scheduleToEdit ? 'Сабақты өңдеу' : 'Жаңа сабақ қосу'}
             </h3>
             <p className="text-[11px] text-[var(--color-text-muted)]">
-              Апталық кестеге сабақ енгізу және біріктіру (rowSpan)
+              Сабақ ұзақтығын таңдасаңыз, торда тігінен бірігеді
             </p>
           </div>
           <button
@@ -269,8 +327,8 @@ export const ScheduleModal: React.FC<ScheduleModalProps> = ({
         {/* Form */}
         <form onSubmit={handleSubmit} className="p-5 space-y-4">
           {error && (
-            <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-400 text-xs flex items-center gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0" />
+            <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
               <span>{error}</span>
             </div>
           )}
@@ -285,24 +343,24 @@ export const ScheduleModal: React.FC<ScheduleModalProps> = ({
               <button
                 type="button"
                 onClick={() => handleTypeChange('school')}
-                className={`py-2 px-3 rounded-xl text-xs font-bold border transition-all ${
+                className={`py-2 px-3 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
                   timetableType === 'school'
                     ? 'bg-[var(--color-accent-primary)] text-[#101923] border-[var(--color-accent-primary)] shadow-sm'
                     : 'bg-[var(--color-sec-bg)] text-[var(--color-text-secondary)] border-[var(--color-border)] hover:border-[var(--color-accent-primary)]/40'
                 }`}
               >
-                🏫 Мектеп кестесі (0–8 сабақ)
+                🏫 Мектеп кестесі
               </button>
               <button
                 type="button"
                 onClick={() => handleTypeChange('tutoring')}
-                className={`py-2 px-3 rounded-xl text-xs font-bold border transition-all ${
+                className={`py-2 px-3 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
                   timetableType === 'tutoring'
                     ? 'bg-[var(--color-accent-primary)] text-[#101923] border-[var(--color-accent-primary)] shadow-sm'
                     : 'bg-[var(--color-sec-bg)] text-[var(--color-text-secondary)] border-[var(--color-border)] hover:border-[var(--color-accent-primary)]/40'
                 }`}
               >
-                🌙 Репетиторлық (1–5 пара)
+                🌙 Репетиторлық
               </button>
             </div>
           </div>
@@ -316,7 +374,7 @@ export const ScheduleModal: React.FC<ScheduleModalProps> = ({
               type="text"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder="Мысалы: Math, CS, Algebra, Geometry..."
+              placeholder="Мысалы: Math, CS, Algebra..."
               className="w-full px-3.5 py-2.5 rounded-xl border text-sm outline-none transition-colors focus:border-[var(--color-accent-primary)]"
               style={{
                 backgroundColor: 'var(--color-sec-bg)',
@@ -327,65 +385,64 @@ export const ScheduleModal: React.FC<ScheduleModalProps> = ({
             />
           </div>
 
-          {/* Period Selection (Preset with merged support) */}
-          <div className="space-y-1.5">
+          {/* Dynamic Start & End Period Selection */}
+          <div className="space-y-2">
             <div className="flex items-center justify-between">
               <label className="text-xs font-semibold text-[var(--color-text-primary)] flex items-center gap-1.5">
                 <Clock className="w-3.5 h-3.5 text-[var(--color-accent-primary)]" />
-                Сабақ уақыты мен парасы (Период)
+                Сабақ периоды (Start — End Period)
               </label>
-              <span className="text-[10px] text-[var(--color-accent-primary)] font-medium">
-                Қос сабақтар тігінен бірігеді
+              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[var(--color-accent-primary)]/15 text-[var(--color-accent-primary)] border border-[var(--color-accent-primary)]/30">
+                {spanCount > 1 ? `⚡ ${spanCount} жол бірігеді` : '1 ұяшық'}
               </span>
             </div>
-            <select
-              value={selectedPresetId}
-              onChange={(e) => handlePresetChange(e.target.value)}
-              className="w-full px-3 py-2.5 rounded-xl border text-xs font-medium outline-none"
-              style={{
-                backgroundColor: 'var(--color-sec-bg)',
-                borderColor: 'var(--color-border)',
-                color: 'var(--color-text-primary)',
-              }}
-            >
-              <optgroup label="Стандартты сабақтар мен қос сабақтар (Merged)">
-                {currentPresets.map((preset) => (
-                  <option key={preset.id} value={preset.id}>
-                    {preset.isMerged ? '⚡ ' : ''}{preset.label}
-                  </option>
-                ))}
-              </optgroup>
-              <option value="custom">⚙️ Басқа еркін уақыт (Custom time)</option>
-            </select>
-          </div>
 
-          {/* Manual start/end time if custom or fine-tuning */}
-          {selectedPresetId === 'custom' && (
-            <div className="grid grid-cols-2 gap-3 p-3 rounded-xl border border-[var(--color-border)] bg-[var(--color-sec-bg)]/50">
+            <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1">
-                <label className="text-[11px] font-semibold text-[var(--color-text-secondary)]">
-                  Басталуы
-                </label>
-                <input
-                  type="time"
-                  value={startTime}
-                  onChange={(e) => setStartTime(e.target.value)}
-                  className="w-full px-2.5 py-1.5 rounded-lg border text-xs outline-none bg-[var(--color-sec-bg)] border-[var(--color-border)] text-[var(--color-text-primary)]"
-                />
+                <span className="text-[10px] text-[var(--color-text-muted)] block">
+                  Басталуы (Start Period)
+                </span>
+                <select
+                  value={startPeriod}
+                  onChange={(e) => handleStartPeriodChange(Number(e.target.value))}
+                  className="w-full px-3 py-2 rounded-xl border text-xs font-medium outline-none"
+                  style={{
+                    backgroundColor: 'var(--color-sec-bg)',
+                    borderColor: 'var(--color-border)',
+                    color: 'var(--color-text-primary)',
+                  }}
+                >
+                  {teachingSlots.map((slot) => (
+                    <option key={slot.id} value={slot.period}>
+                      {slot.period}-сабақ ({slot.startTime}–{slot.endTime})
+                    </option>
+                  ))}
+                </select>
               </div>
+
               <div className="space-y-1">
-                <label className="text-[11px] font-semibold text-[var(--color-text-secondary)]">
-                  Аяқталуы
-                </label>
-                <input
-                  type="time"
-                  value={endTime}
-                  onChange={(e) => setEndTime(e.target.value)}
-                  className="w-full px-2.5 py-1.5 rounded-lg border text-xs outline-none bg-[var(--color-sec-bg)] border-[var(--color-border)] text-[var(--color-text-primary)]"
-                />
+                <span className="text-[10px] text-[var(--color-text-muted)] block">
+                  Аяқталуы (End Period)
+                </span>
+                <select
+                  value={endPeriod}
+                  onChange={(e) => handleEndPeriodChange(Number(e.target.value))}
+                  className="w-full px-3 py-2 rounded-xl border text-xs font-medium outline-none"
+                  style={{
+                    backgroundColor: 'var(--color-sec-bg)',
+                    borderColor: 'var(--color-border)',
+                    color: 'var(--color-text-primary)',
+                  }}
+                >
+                  {endPeriodOptions.map((slot) => (
+                    <option key={slot.id} value={slot.period}>
+                      {slot.period}-сабақ ({slot.startTime}–{slot.endTime})
+                    </option>
+                  ))}
+                </select>
               </div>
             </div>
-          )}
+          </div>
 
           {/* Group and Classroom */}
           <div className="grid grid-cols-2 gap-3">
@@ -398,7 +455,7 @@ export const ScheduleModal: React.FC<ScheduleModalProps> = ({
                 type="text"
                 value={groupName}
                 onChange={(e) => setGroupName(e.target.value)}
-                placeholder="10C, 10 A/B/C, Idil, 5..."
+                placeholder="10A, 10C, Idil, 5..."
                 className="w-full px-3 py-2 rounded-xl border text-xs outline-none"
                 style={{
                   backgroundColor: 'var(--color-sec-bg)',
@@ -417,7 +474,7 @@ export const ScheduleModal: React.FC<ScheduleModalProps> = ({
                 type="text"
                 value={room}
                 onChange={(e) => setRoom(e.target.value)}
-                placeholder="B9, Comp Lab, B10, Zoom..."
+                placeholder="B12, Comp Lab, Zoom..."
                 className="w-full px-3 py-2 rounded-xl border text-xs outline-none"
                 style={{
                   backgroundColor: 'var(--color-sec-bg)',
@@ -433,11 +490,14 @@ export const ScheduleModal: React.FC<ScheduleModalProps> = ({
             <div className="space-y-1">
               <label className="text-xs font-semibold text-[var(--color-text-primary)] flex items-center gap-1">
                 <Calendar className="w-3.5 h-3.5 text-[var(--color-accent-primary)]" />
-                Апта күні
+                Апта күні (Day)
               </label>
               <select
                 value={dayOfWeek}
-                onChange={(e) => setDayOfWeek(Number(e.target.value))}
+                onChange={(e) => {
+                  setDayOfWeek(Number(e.target.value));
+                  setError(null);
+                }}
                 className="w-full px-3 py-2 rounded-xl border text-xs outline-none"
                 style={{
                   backgroundColor: 'var(--color-sec-bg)',
@@ -445,7 +505,7 @@ export const ScheduleModal: React.FC<ScheduleModalProps> = ({
                   color: 'var(--color-text-primary)',
                 }}
               >
-                {WEEKDAY_OPTIONS.map((opt) => (
+                {availableDays.map((opt) => (
                   <option key={opt.value} value={opt.value}>
                     {opt.label}
                   </option>
@@ -506,7 +566,7 @@ export const ScheduleModal: React.FC<ScheduleModalProps> = ({
           {/* Notes */}
           <div className="space-y-1">
             <label className="text-xs font-semibold text-[var(--color-text-primary)]">
-              Ескертпелер (міндетті емес)
+              Сипаттама / Ескертпе (міндетті емес)
             </label>
             <textarea
               value={notes}
@@ -523,20 +583,39 @@ export const ScheduleModal: React.FC<ScheduleModalProps> = ({
           </div>
 
           {/* Action buttons */}
-          <div className="pt-2 flex items-center justify-end gap-2">
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-4 py-2 rounded-xl text-xs font-medium border border-[var(--color-border)] text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]"
-            >
-              Болдырмау
-            </button>
-            <button
-              type="submit"
-              className="px-5 py-2 rounded-xl text-xs font-bold bg-[var(--color-accent-primary)] text-[#101923] active:scale-95 shadow-sm"
-            >
-              {scheduleToEdit ? 'Өзгерісті сақтау' : 'Сабақты кестеге қосу'}
-            </button>
+          <div className="pt-2 flex items-center justify-between gap-2">
+            {scheduleToEdit ? (
+              <button
+                type="button"
+                onClick={() => {
+                  deleteScheduleItem(scheduleToEdit.id);
+                  showToast(`«${scheduleToEdit.title}» өшірілді`, 'Кесте');
+                  onClose();
+                }}
+                className="flex items-center gap-1 px-3 py-2 rounded-xl text-xs font-semibold border border-rose-500/30 text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Өшіру</span>
+              </button>
+            ) : (
+              <div />
+            )}
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={onClose}
+                className="px-4 py-2 rounded-xl text-xs font-medium border border-[var(--color-border)] text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] cursor-pointer"
+              >
+                Болдырмау
+              </button>
+              <button
+                type="submit"
+                className="px-5 py-2 rounded-xl text-xs font-bold bg-[var(--color-accent-primary)] text-[#101923] active:scale-95 shadow-sm cursor-pointer"
+              >
+                {scheduleToEdit ? 'Өзгерісті сақтау' : 'Сабақты кестеге қосу'}
+              </button>
+            </div>
           </div>
         </form>
       </div>
